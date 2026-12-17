@@ -134,7 +134,12 @@ async function flush(loud) {
 }
 async function pull() {
   const r = await fetch(cfg.api + (cfg.key ? '?key=' + encodeURIComponent(cfg.key) : '')), j = await r.json();
-  if (j.error) throw new Error(j.error); D = j; fix(); queue.forEach(apply); LS('db', D);
+  if (j.error) throw new Error(j.error);
+  if (j._v !== 3) throw new Error("Apps Script eski versiyada qolgan. Apps Script'da Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy ni bosing");
+  const nd = s => { s = String(s == null ? '' : s).trim(); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; m = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s; };
+  const nt = s => { const m = String(s == null ? '' : s).match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : String(s == null ? '' : s); };
+  ['Buyurtmalar', 'Qatorlar', 'Ombor', 'Tolovlar'].forEach(k => (j[k] || []).forEach(r => { r.Sana = nd(r.Sana); if ('Soat' in r) r.Soat = nt(r.Soat); }));
+  D = j; fix(); queue.forEach(apply); LS('db', D);
 }
 async function boot() {
   render();
