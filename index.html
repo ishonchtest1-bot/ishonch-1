@@ -77,7 +77,8 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&a
 const num = v => parseFloat(String(v == null ? '' : v).replace(/\s/g, '').replace(',', '.')) || 0;
 const r2 = n => Math.round(n * 100) / 100, sum = a => r2(a.reduce((x, y) => x + y, 0)), fm = n => Math.round(n).toLocaleString('ru-RU');
 const iso = d => new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10), today = () => iso(new Date()), ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
-const nowT = () => new Date().toTimeString().slice(0, 5), uid = p => p + Date.now().toString(36).slice(-6).toUpperCase();
+const nowT = () => new Date().toTimeString().slice(0, 5), uid = p => p + Date.now().toString(36).slice(-5).toUpperCase() + (uidc++).toString(36).toUpperCase();
+let uidc = 0;
 const dm = s => String(s).slice(0, 10).split('-').reverse().join('.');
 const LS = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
 const SHEETS = ['Mijozlar', 'Turlar', 'Xodimlar', 'Buyurtmalar', 'Qatorlar', 'Ombor', 'Tolovlar'];
@@ -117,6 +118,7 @@ function apply(b) {
   if (a === 'add') { if (!D[b.sheet].some(r => r.ID === b.row.ID)) D[b.sheet].push(b.row); }
   else if (a === 'addOrder') { if (!D.Buyurtmalar.some(r => r.ID === b.order.ID)) { D.Buyurtmalar.push(b.order); D.Qatorlar.push(...b.items); D.Ombor.push(...b.stock); if (b.payment) D.Tolovlar.push(b.payment); } }
   else if (a === 'pay') { if (!D.Tolovlar.some(r => r.ID === b.payment.ID)) { D.Tolovlar.push(b.payment); const o = byId(b.id); if (o) setPaid(o, pd(o) + b.payment.Summa); } }
+  else if (a === 'redate') { const o = byId(b.id); if (o) { o.Sana = b.sana; o.Oy = b.sana.slice(0, 7); o.Soat = b.soat; } D.Qatorlar.filter(x => x.BuyurtmaID === b.id).forEach(x => x.Sana = b.sana); D.Ombor.filter(x => x.BuyurtmaID === b.id).forEach(x => { x.Sana = b.sana; x.Soat = b.soat; }); D.Tolovlar.filter(x => x.BuyurtmaID === b.id).forEach(x => x.Sana = b.sana); }
   else if (a === 'delete') D[b.sheet] = D[b.sheet].filter(r => r.ID !== b.id);
   else if (a === 'update') { const r = D[b.sheet].find(r => r.ID === b.id); if (r) Object.assign(r, b.row); }
 }
@@ -135,7 +137,7 @@ async function flush(loud) {
 async function pull() {
   const r = await fetch(cfg.api + (cfg.key ? '?key=' + encodeURIComponent(cfg.key) : '')), j = await r.json();
   if (j.error) throw new Error(j.error);
-  if (j._v !== 3) throw new Error("Apps Script eski versiyada qolgan. Apps Script'da Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy ni bosing");
+  if (j._v !== 4) throw new Error("Apps Script eski versiyada qolgan. Apps Script'da Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy ni bosing");
   const nd = s => { s = String(s == null ? '' : s).trim(); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; m = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s; };
   const nt = s => { const m = String(s == null ? '' : s).match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : String(s == null ? '' : s); };
   ['Buyurtmalar', 'Qatorlar', 'Ombor', 'Tolovlar'].forEach(k => (j[k] || []).forEach(r => { r.Sana = nd(r.Sana); if ('Soat' in r) r.Soat = nt(r.Soat); }));
@@ -160,7 +162,9 @@ function orderTable(L) {
 }
 
 // ---------- YUK TUZISH (3 qadam) ----------
+const fresh = () => { if (!S.dtEdited) { S.date = today(); S.time = nowT(); } };   // sana va soat doim hozirgi (qo'lda o'zgartirilmasa)
 function wiz() {
+  fresh();
   const t = ['Mijoz', 'Yuk', 'Tasdiq'];
   $('#app').innerHTML = `<h2>Yangi yuk</h2><div class="steps">${[1, 2, 3].map(i => `<div class="${S.step >= i ? 'on' : ''}"></div>`).join('')}</div><p>${S.step}/3 · ${t[S.step - 1]}</p>${!cfg.api ? '<div class="card" style="border-color:var(--red)"><b>Google Sheet ulanmagan.</b> Yuklar faqat shu telefonda saqlanadi. <button class="t" onclick="tab=\'data\';render()">Ulash</button></div>' : ''}<div id="w"></div>`;
   [null, step1, step2, step3][S.step](); saveS();
@@ -211,6 +215,7 @@ function upd() {
 }
 const total = () => sum(S.lines.map(l => sum(l.w) * num(l.price)));
 function step3() {
+  fresh();
   const ds = D.Xodimlar.filter(x => x.Rol === 'haydovchi'), os = D.Xodimlar.filter(x => x.Rol !== 'haydovchi'), m = D.Mijozlar.find(x => x.ID === S.cust);
   $('#w').innerHTML = `<div class="card"><div class="hd"><b>${esc(m ? m.Ism : '')}</b><button class="l sm" onclick="go(2)">${ic('back', 16)}Yukni tahrirlash</button></div>
   <h3>Narx (ixtiyoriy)</h3><p class="hint">Har bir mijoz uchun narx har xil bo'lishi mumkin. Bo'sh qoldirsangiz narxsiz saqlanadi.</p>
@@ -223,14 +228,15 @@ function step3() {
   <div class="row" style="margin-top:8px"><input id="nd" placeholder="Yangi haydovchi ismi"><button class="l" style="flex:0 0 auto" onclick="addX('haydovchi','nd')">${ic('plus', 18)}</button></div>
   <label for="o">Operator</label><select id="o"><option value="">— tanlang —</option>${os.map(x => `<option ${S.op === x.Ism ? 'selected' : ''}>${esc(x.Ism)}</option>`).join('')}${S.op && !os.some(x => x.Ism === S.op) ? `<option selected>${esc(S.op)}</option>` : ''}</select>
   <div class="row" style="margin-top:8px"><input id="no" placeholder="Yangi operator ismi"><button class="l" style="flex:0 0 auto" onclick="addX('operator','no')">${ic('plus', 18)}</button></div>
-  <div class="r"><div><label for="dt">Ketish sanasi</label><input id="dt" type="date" value="${S.date}"></div><div><label for="tm">Ketish soati</label><input id="tm" type="time" value="${S.time}"></div></div>
+  <div class="r"><div><label for="dt">Ketish sanasi</label><input id="dt" type="date" value="${S.date}">${S.date !== today() ? '<p class="hint" style="color:var(--red);margin:4px 0 0">⚠ Bu bugungi sana emas</p>' : ''}</div><div><label for="tm">Ketish soati</label><input id="tm" type="time" value="${S.time}"></div></div>
   <label for="nt">Izoh</label><input id="nt" value="${esc(S.note)}"></div>`;
-  [['d', 'drv'], ['o', 'op'], ['dt', 'date'], ['tm', 'time'], ['nt', 'note']].forEach(([i, k]) => $('#' + i).oninput = e => { S[k] = e.target.value; saveS(); });
+  [['d', 'drv'], ['o', 'op'], ['dt', 'date'], ['tm', 'time'], ['nt', 'note']].forEach(([i, k]) => $('#' + i).oninput = e => { S[k] = e.target.value; if (k === 'date' || k === 'time') S.dtEdited = true; saveS(); });
   tot(); $('#bar').style.display = 'block'; $('#bar').innerHTML = `<div class="in"><div>Jami<br><b id="bs"></b></div><button class="g" style="min-width:170px;min-height:54px" onclick="saveOrder()">${ic('check')} Yukni saqlash</button></div>`; tot();
 }
 function tot() { const t = total(), p = num(S.paid); if ($('#ts')) $('#ts').textContent = t ? fm(t) + " so'm" : 'narxsiz'; if ($('#bs')) $('#bs').textContent = sum(S.lines.map(l => sum(l.w))) + ' kg' + (t ? ' · ' + fm(t) : ''); if ($('#pg')) { const x = t > 0 ? Math.min(100, Math.round(p / t * 100)) : 0; $('#pg').firstChild.style.width = x + '%'; $('#pp').textContent = t > 0 ? `${x}% to'langan · qoldiq ${fm(Math.max(0, t - p))} so'm` : "Narx kiritilmagan"; } saveS(); }
 function addX(rol, inp) { const n = $(('#' + inp)).value.trim(); if (!n) return; mut({ action: 'add', sheet: 'Xodimlar', row: { ID: uid('X'), Ism: n, Rol: rol, Telefon: '', Faol: 'Ha' } }); S[rol === 'haydovchi' ? 'drv' : 'op'] = n; step3(); }
 function saveOrder() {
+  fresh();
   const m = D.Mijozlar.find(x => x.ID === S.cust), L = S.lines.filter(l => l.w.length);
   if (!m) return toast('Mijozni tanlang'); if (!L.length) return toast('Kamida bitta qop kiriting'); if (!S.drv) { toast('Haydovchini tanlang'); return $('#d').focus(); }
   const n = D.Buyurtmalar.filter(o => o.MijozID === m.ID).length + 1; let id = m.ID + '-' + String(n).padStart(2, '0'); while (byId(id)) id += 'x';
@@ -256,6 +262,7 @@ function detail(id, fresh) {
   ${sm(o) ? `<div style="margin-top:12px">${payTag(o)} <span class="hint">to'langan ${fm(pd(o))} · qoldiq ${fm(left)}</span><div class="prog ${pct(o) < 100 ? 'w' : ''}" style="margin-top:8px"><i style="width:${pct(o)}%"></i></div>
   ${left > 0 ? `<div class="row" style="margin-top:10px"><input id="pa" type="number" inputmode="decimal" placeholder="To'lov summasi"><button class="g" style="flex:0 0 auto" onclick="addPay('${id}')">${ic('wallet', 18)}Qo'shish</button></div><button class="l sm" style="margin-top:8px" onclick="$('#pa').value=${left}">To'liq qoldiq: ${fm(left)}</button>` : ''}</div>` : ''}
   <div id="qr"></div><label>Holat</label><select id="st">${STATUS.map(s => `<option ${s === o.Holat ? 'selected' : ''}>${s}</option>`).join('')}</select>
+  <details class="np" style="margin-top:12px"><summary class="hint" style="cursor:pointer">Sanani tuzatish</summary><div class="r"><input id="rd" type="date" value="${dt(o)}" aria-label="Sana"><input id="rt" type="time" value="${o.Soat}" aria-label="Soat"></div><button class="l sm" style="margin-top:8px" onclick="redate('${id}')">Sanani saqlash</button></details>
   <div class="row" style="margin-top:12px"><button onclick="share('${id}')">${ic('send', 18)}Adminga yuborish</button><button class="l" onclick="closeM()">${fresh ? 'Yangi yuk' : 'Yopish'}</button></div>`;
   $('#modal').classList.add('on'); new QRCode($('#qr'), { text: summary(o), width: 180, height: 180, correctLevel: QRCode.CorrectLevel.L });
   $('#st').onchange = e => setStatus(o, e.target.value);
@@ -264,6 +271,7 @@ function setStatus(o, v) {
   if (v === 'Bekor' && o.Holat !== 'Bekor') lines(o.ID).forEach(x => mut({ action: 'add', sheet: 'Ombor', row: { ID: uid('O'), Sana: today(), Soat: nowT(), Tur: x.Tur, Kirim: num(x.Kg), Chiqim: '', Izoh: 'Bekor qilindi: ' + o.ID, BuyurtmaID: '' } }));
   mut({ action: 'update', sheet: 'Buyurtmalar', id: o.ID, row: { Holat: v } }); toast(v === 'Bekor' ? 'Bekor qilindi, kolbasa omborga qaytdi' : 'Holat yangilandi');
 }
+function redate(id) { const s = $('#rd').value, t = $('#rt').value; if (!s || !t) return toast('Sana va soatni kiriting'); mut({ action: 'redate', id, sana: s, soat: t }); detail(id); toast('Sana tuzatildi'); }
 function addPay(id) { const o = byId(id), a = num($('#pa').value); if (!(a > 0)) return toast('Summani kiriting'); const x = Math.min(a, Math.max(0, sm(o) - pd(o)));
   mut({ action: 'pay', id, payment: { ID: uid('P'), Sana: today(), Soat: nowT(), BuyurtmaID: id, Mijoz: o.Mijoz, Summa: x, Izoh: '' } }); detail(id); toast("To'lov qo'shildi"); }
 const closeM = () => { $('#modal').classList.remove('on'); render(); };
