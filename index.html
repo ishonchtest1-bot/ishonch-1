@@ -66,7 +66,14 @@ nav button{flex:1;background:none;color:var(--mut);border-radius:0;font-size:11.
 <nav id="nav"></nav><main id="app"></main><div id="bar"></div><div id="toast"></div>
 <div class="modal" id="modal"><div class="box" id="mbox"></div></div>
 <script>
-const DEFAULT_API = '';
+// ============================================================
+// 1) Apps Script'ni Deploy qilgach chiqqan ".../exec" URLni
+//    quyidagi tirnoq ichiga yozing. Masalan:
+//    const DEFAULT_API = 'https://script.google.com/macros/s/AKfycbxeMr7TAMEtsJ8YfRuc4ezZBvZJdbHrfZMPI2dLXD4jzz2NRimWbNyZoHnwQxz2KwQk/exec';
+// 2) Keyin shu faylni GitHub'ga yuklang (Pages yoqilgan bo'lsin).
+// 3) BotFather'da Menu Button URL qilib GitHub Pages manzilini bering.
+// ============================================================
+const DEFAULT_API = 'https://script.google.com/macros/s/AKfycbyMK7xAV_c_UeFLFT7dqbIxkqMM-lbRid-FtX1FzB7kI6FZxufXYAB3kWJQBbN-odY7ig/exec';
 const STATUS = ['Yangi', "Yo'lda", 'Yetkazildi', 'Bekor'];
 const TG = window.Telegram && Telegram.WebApp; if (TG) { TG.ready(); TG.expand(); }
 const tu = TG && TG.initDataUnsafe && TG.initDataUnsafe.user;
@@ -82,8 +89,10 @@ let uidc = 0;
 const dm = s => String(s).slice(0, 10).split('-').reverse().join('.');
 const LS = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem(k)); localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return null; } };
 const SHEETS = ['Mijozlar', 'Turlar', 'Xodimlar', 'Buyurtmalar', 'Qatorlar', 'Ombor', 'Tolovlar'];
-let cfg = LS('cfg') || { api: DEFAULT_API, key: '' }, queue = LS('q') || [], D = LS('db') || {};
+let cfg = LS('cfg') || { api: DEFAULT_API, key: '' }; if (DEFAULT_API) cfg.api = DEFAULT_API; // yangi deploy havolasi eski saqlangan havoladan ustun turadi
+let queue = LS('q') || [], D = LS('db') || {};
 const fix = () => SHEETS.forEach(k => D[k] = D[k] || []); fix();
+let ME = LS('me') || null;
 let tab = 'new', sub = 'Mijozlar', syncing = false, lastErr = '', q = '', sf = '', pf = '', cq = '', showNewC = false, F = { from: today(), to: today(), drv: '', cust: '' };
 const lp = LS('last') || {};
 let S = LS('wiz') || { step: 1, cust: '', lines: [], act: 0, buf: '', cnt: 1, drv: lp.drv || '', op: lp.op || (tu ? [tu.first_name, tu.last_name].filter(Boolean).join(' ') : ''), date: today(), time: nowT(), note: '', paid: '' };
@@ -127,7 +136,7 @@ async function flush(loud) {
   if (!cfg.api || syncing || !queue.length) return; syncing = true; pill();
   try {
     while (queue.length) {
-      const r = await fetch(cfg.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...queue[0], key: cfg.key }) }), j = await r.json();
+      const r = await fetch(cfg.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...queue[0], key: cfg.key, tg: (TG && TG.initData) || '' }) }), j = await r.json();
       if (!j.ok) throw new Error(j.error || 'Server xatosi'); queue.shift(); LS('q', queue);
     }
     lastErr = ''; if (loud) toast('Hammasi Sheetga yozildi');
@@ -135,24 +144,39 @@ async function flush(loud) {
   syncing = false; pill();
 }
 async function pull() {
-  const r = await fetch(cfg.api + (cfg.key ? '?key=' + encodeURIComponent(cfg.key) : '')), j = await r.json();
+  const qs = new URLSearchParams(); if (cfg.key) qs.set('key', cfg.key); if (TG && TG.initData) qs.set('tg', TG.initData);
+  const r = await fetch(cfg.api + (qs.toString() ? '?' + qs : '')), j = await r.json();
   if (j.error) throw new Error(j.error);
-  if (j._v !== 4) throw new Error("Apps Script eski versiyada qolgan. Apps Script'da Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy ni bosing");
+  if (j._v < 7) throw new Error("Apps Script eski versiyada (v7 kerak) qolgan. Apps Script'da Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy ni bosing");
   const nd = s => { s = String(s == null ? '' : s).trim(); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; m = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : s; };
   const nt = s => { const m = String(s == null ? '' : s).match(/^(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : String(s == null ? '' : s); };
   ['Buyurtmalar', 'Qatorlar', 'Ombor', 'Tolovlar'].forEach(k => (j[k] || []).forEach(r => { r.Sana = nd(r.Sana); if ('Soat' in r) r.Soat = nt(r.Soat); }));
-  D = j; fix(); queue.forEach(apply); LS('db', D);
+  ME = j._me || null; LS('me', ME); D = j; fix(); queue.forEach(apply); LS('db', D);
+}
+async function loginAdmin() {
+  cfg.key = $('#admkey').value.trim(); LS('cfg', cfg);
+  try { await pull(); await flush(); tab = 'new'; render(); toast('Admin sifatida kirdingiz'); }
+  catch (e) { cfg.key = ''; LS('cfg', cfg); toast("Parol noto'g'ri yoki ulanish yo'q"); }
 }
 async function boot() {
+  if (!(TG && TG.initData) && !cfg.key) { ME = null; D = {}; fix(); LS('db', D); LS('me', null); render(); return; }
   render();
-  if (cfg.api) try { await pull(); await flush(); render(); } catch (e) { lastErr = String(e.message || e); pill(); toast("Sheetdan o'qib bo'lmadi: " + lastErr); }
+  if (cfg.api) try { await pull(); await flush(); render(); } catch (e) { lastErr = String(e.message || e); if (/Ruxsat/.test(lastErr)) { ME = null; D = {}; fix(); LS('db', D); LS('me', null); } render(); toast("Sheetdan o'qib bo'lmadi: " + lastErr); }
 }
 addEventListener('online', () => flush()); setInterval(() => flush(), 20000);
 
 // ---------- umumiy ----------
 const TABS = [['new', 'truck', 'Yuk'], ['orders', 'list', 'Buyurtmalar'], ['stock', 'box', 'Ombor'], ['dash', 'chart', 'Hisobot'], ['data', 'cog', 'Sozlama']];
+const ROLE_TABS = { admin: ['new','orders','stock','dash','data'], operator: ['new','orders','stock'], haydovchi: ['orders'], omborchi: ['stock'] };
 function render() {
-  $('#nav').innerHTML = TABS.map(t => `<button class="${tab === t[0] ? 'on' : ''}" onclick="tab='${t[0]}';render();scrollTo(0,0)">${ic(t[1])}${t[2]}</button>`).join('');
+  const allowed = ME ? (ROLE_TABS[ME.Rol] || []) : [];
+  if (!allowed.length) {
+    $('#nav').innerHTML = ''; $('#bar').style.display = 'none';
+    $('#app').innerHTML = `<h2>🔒 Ishonch</h2><div class="card"><h3>Admin kirishi (sayt)</h3><p class="hint">Saytdan faqat admin parol bilan kiradi. Xodimlar Telegramdagi <b>@ishonch001bot</b> orqali kiradi.</p><label for="admkey">Admin paroli</label><input id="admkey" type="password" autocomplete="current-password"><button style="margin-top:12px;width:100%" onclick="loginAdmin()">Kirish</button>${tu ? `<p class="hint" style="margin-top:12px">Sizning Telegram ID: <b>${tu.id}</b> — ro'yxatda bo'lmasangiz, shu raqamni adminga yuboring.</p>` : ''}</div>`;
+    pill(); return;
+  }
+  if (!allowed.includes(tab)) tab = allowed[0];
+  $('#nav').innerHTML = TABS.filter(t => allowed.includes(t[0])).map(t => `<button class="${tab === t[0] ? 'on' : ''}" onclick="tab='${t[0]}';render();scrollTo(0,0)">${ic(t[1])}${t[2]}</button>`).join('');
   $('#bar').style.display = 'none'; ({ new: wiz, orders, stock: stockView, dash, data })[tab](); pill();
 }
 function csv(name, head, rows) { const c = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + [head, ...rows].map(r => r.map(c).join(',')).join('\n')], { type: 'text/csv' })); a.download = name; a.click(); }
@@ -343,13 +367,13 @@ function dash() {
 function dl() { csv(`buyurtmalar_${F.from}_${F.to}.csv`, ['ID', 'Zakaz №', 'Sana', 'Soat', 'Mijoz', 'Telefon', 'Haydovchi', 'Operator', 'Holat', 'Jami kg', 'Summa', "To'langan", "To'lov holati", 'Tarkibi'], D.Buyurtmalar.filter(o => dt(o) >= F.from && dt(o) <= F.to && (!F.drv || o.Haydovchi === F.drv) && (!F.cust || o.MijozID === F.cust)).sort(byTime).map(o => [o.ID, o.Raqam, dt(o), o.Soat, o.Mijoz, o.Telefon, o.Haydovchi, o.Operator, o.Holat, o.JamiKg, o.Summa, o.Tolangan, payState(o), lines(o.ID).map(x => `${x.Tur}: ${x.Vaznlar}=${x.Kg}kg`).join(' | ')])); }
 
 // ---------- SOZLAMA ----------
-const FORMS = { Mijozlar: [['Ism', 'Ism'], ['Telefon', 'Telefon'], ['Manzil', 'Manzil']], Turlar: [['Nom', 'Kolbasa nomi'], ['Izoh', 'Izoh']], Xodimlar: [['Ism', 'Ism'], ['Rol', 'Rol'], ['Telefon', 'Telefon']] }, NAMES = { Mijozlar: 'Mijozlar', Turlar: 'Kolbasa turlari', Xodimlar: 'Xodimlar' };
+const FORMS = { Mijozlar: [['Ism', 'Ism'], ['Telefon', 'Telefon'], ['Manzil', 'Manzil'], ['TelegramID', 'Telegram ID (ixtiyoriy)']], Turlar: [['Nom', 'Kolbasa nomi'], ['Izoh', 'Izoh']], Xodimlar: [['Ism', 'Ism'], ['Rol', 'Rol'], ['Telefon', 'Telefon'], ['TelegramID', 'Telegram ID']] }, NAMES = { Mijozlar: 'Mijozlar', Turlar: 'Kolbasa turlari', Xodimlar: 'Xodimlar' };
 function data() {
   const fs = FORMS[sub];
   $('#app').innerHTML = `<h2>Sozlama</h2><div class="card" ${!cfg.api ? 'style="border-color:var(--red)"' : ''}><h3>Google Sheet ulanishi</h3><p class="hint">Apps Script «Web app» havolasi (…/exec).</p><label for="api">Web app URL</label><input id="api" value="${esc(cfg.api)}" placeholder="https://script.google.com/macros/s/.../exec"><label for="key">Parol (agar o'rnatgan bo'lsangiz)</label><input id="key" value="${esc(cfg.key)}">
   <div class="row" style="margin-top:12px"><button onclick="saveCfg()">Saqlash va tekshirish</button>${queue.length ? `<button class="l" onclick="flush(true)">Yuborilmaganlarni yuborish (${queue.length})</button>` : ''}</div></div>
   <div class="row" style="margin-bottom:12px">${Object.keys(FORMS).map(k => `<button class="${sub === k ? '' : 'l'}" onclick="sub='${k}';data()">${NAMES[k]} (${D[k].length})</button>`).join('')}</div>
-  <div class="card"><h3>Yangi: ${NAMES[sub]}</h3><div class="r">${fs.map(f => `<div><label for="m_${f[0]}">${f[1]}</label>${f[0] === 'Rol' ? '<select id="m_Rol"><option>haydovchi</option><option>operator</option><option>admin</option></select>' : `<input id="m_${f[0]}">`}</div>`).join('')}</div><button style="margin-top:12px" onclick="addItem()">${ic('plus')}Qo'shish</button></div>
+  <div class="card"><h3>Yangi: ${NAMES[sub]}</h3><div class="r">${fs.map(f => `<div><label for="m_${f[0]}">${f[1]}</label>${f[0] === 'Rol' ? '<select id="m_Rol"><option>haydovchi</option><option>operator</option><option>omborchi</option><option>admin</option></select>' : `<input id="m_${f[0]}">`}</div>`).join('')}</div><button style="margin-top:12px" onclick="addItem()">${ic('plus')}Qo'shish</button></div>
   <div class="card"><div class="wrap"><table><tr>${fs.map(f => `<th>${f[1]}</th>`).join('')}<th></th></tr>${D[sub].map(r => `<tr>${fs.map(f => `<td>${esc(r[f[0]])}</td>`).join('')}<td><button class="t" onclick="delItem('${r.ID}')">${ic('trash', 18)}</button></td></tr>`).join('') || '<tr><td>Hali yo\'q</td></tr>'}</table></div></div>`;
 }
 async function saveCfg() { cfg = { api: $('#api').value.trim(), key: $('#key').value.trim() }; LS('cfg', cfg); pill(); if (!cfg.api) return toast('URL kiriting');
